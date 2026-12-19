@@ -81,6 +81,11 @@ td .pickbtn{padding:5px 8px}
 @keyframes flash{50%{opacity:.25}}
 @media (prefers-reduced-motion:reduce){.flash{animation:none}}
 button.act.go{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:600;padding:9px 22px}
+dialog.gate{max-width:min(560px,92vw);max-height:90vh;overflow:auto;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--ink);padding:20px}
+dialog.gate::backdrop{background:rgba(0,0,0,.7)}
+ul.terms{margin:0 0 10px;padding-left:1.2em;display:flex;flex-direction:column;gap:8px;max-width:66ch}
+footer{color:var(--muted);font-size:.85rem}
+footer a{color:inherit}
 [hidden]{display:none!important}
 @media (max-width:520px){h1{font-size:1.7rem}.vs{grid-template-columns:1fr}}
 </style>
@@ -92,9 +97,10 @@ button.act.go{background:var(--ink);color:var(--bg);border-color:var(--ink);font
     <p class="sub" id="lede">Loading the ratings…</p>
   </header>
   <nav id="nav" aria-label="Sections">
-    <a href="#rankings">Rankings</a><a href="#driver">Driver</a><a href="#compare">Race two drivers</a><a href="#predict">Predict a race</a><a href="#benchmark">Benchmark</a><a href="#accuracy">Accuracy</a><a href="#how">How it works</a>
+    <a href="#rankings">Rankings</a><a href="#driver">Driver</a><a href="#compare">Race two drivers</a><a href="#predict">Predict a race</a><a href="#benchmark">Benchmark</a><a href="#accuracy">Accuracy</a><a href="#how">How it works</a><a href="#terms">Terms</a>
   </nav>
   <main id="view"></main>
+  <footer>A fan project made for fun. Not connected to Formula 1. Numbers may be wrong or out of date. <a href="#terms">Terms of use</a></footer>
 </div>
 <script src="app.js"></script>
 </body>

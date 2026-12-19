@@ -392,7 +392,29 @@ function how() {
     <p class="muted small">Data: ${esc(DATA.meta.source)}, ${DATA.meta.races} races from ${DATA.meta.firstYear} to ${DATA.meta.lastYear}, plus ${DATA.meta.events.quali} qualifying sessions and ${DATA.meta.events.sprint} sprints. The Indianapolis 500 and shared drives are left out. Built ${DATA.meta.built}.</p></section>`));
 }
 
-const routes = { rankings, driver, compare, predict, benchmark, accuracy, how };
+// ---------- Terms ----------
+const TERMS_KEY = 'f1elo-terms-v1';
+const TERMS_HTML = `<p><b>This is a fun fan project.</b> Please read this before you use the site.</p>
+  <ul class="terms">
+  <li><b>Made with computers.</b> Every rating, ranking and prediction here was worked out by computer programs, with help from AI. Nobody checked each number by hand.</li>
+  <li><b>It may be wrong.</b> We try our best to be accurate, but the data might not be perfect and the maths is only an estimate. We make no promise about how accurate any rating, result or prediction is.</li>
+  <li><b>No guarantees on predictions.</b> A prediction is a guess about the odds, not a fact about what will happen. Do not use this site for betting, money decisions or anything important.</li>
+  <li><b>It may be out of date.</b> Nobody has promised to update this site with the latest races or to keep it online. It can change or disappear at any time.</li>
+  <li><b>Not official.</b> This site is not connected to Formula 1, the FIA, any team or any driver. Race results come from the open F1DB database.</li>
+  <li><b>Use it at your own risk.</b> The site is given as it is, for entertainment only. The people who made it are not responsible for anything that happens because you used it.</li>
+  </ul>`;
+function termsOk() { try { return localStorage.getItem(TERMS_KEY) === 'yes'; } catch (e) { return !!window.__termsOk; } }
+function gate() {
+  if (termsOk()) return;
+  const d = document.createElement('dialog'); d.className = 'gate'; d.setAttribute('aria-labelledby', 'gateh');
+  d.innerHTML = '<h2 id="gateh">Before you start: terms of use</h2>' + TERMS_HTML + '<p class="muted small">By pressing the button you agree to these terms. You can read them again any time on the Terms tab.</p><button class="act go" id="agree">I understand and agree</button>';
+  document.body.appendChild(d);
+  d.addEventListener('cancel', e => e.preventDefault());
+  d.querySelector('#agree').onclick = () => { window.__termsOk = true; try { localStorage.setItem(TERMS_KEY, 'yes'); } catch (e) {} d.close(); d.remove(); };
+  if (d.showModal) d.showModal(); else d.setAttribute('open', '');
+}
+function terms() { view.replaceChildren(h('<section class="panel"><h2>Terms of use</h2>' + TERMS_HTML + '<p class="muted small">Using this site means you agree to these terms.</p></section>')); }
+const routes = { rankings, driver, compare, predict, benchmark, accuracy, how, terms };
 function route() {
   const name = routes[location.hash.slice(1)] ? location.hash.slice(1) : 'rankings';
   document.querySelectorAll('#nav a').forEach(a => a.getAttribute('href') === '#' + name ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
@@ -405,5 +427,5 @@ fetch('data.json').then(r => r.json()).then(d => {
   document.body.appendChild(dl);
   const V = d.validation.compare.final;
   document.getElementById('lede').textContent = `Every race from ${d.meta.firstYear} to the ${d.meta.lastRace}. Driver skill is measured mostly against teammates, so the car is taken out. Tested on past races it calls ${V.accClean}% of head-to-heads correctly when both cars finish.`;
-  addEventListener('hashchange', route); route();
+  addEventListener('hashchange', route); route(); gate();
 }).catch(e => { document.getElementById('lede').textContent = 'The ratings could not be loaded. Reload the page to try again.'; });
