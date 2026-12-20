@@ -2,7 +2,7 @@
 'use strict';
 const fs = require('fs'); const path = require('path');
 const { load } = require('./load'); const { evaluate, tune } = require('./score');
-const { runElo, DEFAULTS, expect } = require('./engine'); const { makeWorld } = require('./synth');
+const { runElo, DEFAULTS, expect } = require('./engine'); const { fit } = require('./fit'); const { makeWorld } = require('./synth');
 const L = load(), ev = L.events;
 const races = ev.filter(e => e.type === 'R');
 const years = [...new Set(races.map(e => e.year))];
@@ -45,10 +45,16 @@ const base = { filter: e => e.year >= 1955 && !HIDDEN.has(e.year), freezeYears: 
 // Limits: a yearly pull-back below 1 and a mild rookie start keep the scale anchored, so ratings cannot drift over the decades.
 // A small amount of learning from other cars' drivers. Teammates-only (0) under-rates two strong drivers sharing a top car
 // and makes ratings rise when the car gets worse; 4 sits between the two bias tests (made-up world and real trend).
-const KD = 4;
-const dGrid = { gamma: [0.5, 1], Ktm: [8, 12, 16, 24, 32, 48], rhoD: [0.5, 0.6, 0.7, 0.8, 0.9], bD: [0.5, 1, 1.5, 2, 3, 4], wQ: [0, 0.25, 0.5, 0.75, 1, 1.5], wS: [0, 0.5, 1], wInc: [0, 0.25, 0.5, 0.75, 1] };
+const KD = 2; // was 4 before the skill + form split; with a calmer skill rating, 4 let car speed leak in (bias tests in src/step11.js)
+// Two layers per driver: a slow SKILL rating (Ktm, what the graphs and rankings show) and a fast FORM rating (Kf, how they are going lately,
+// fades between seasons by rhoF). Predictions use both. Without form, the tuner makes skill itself jumpy (100+ point swings in a season).
+const dGrid = { gamma: [0.5, 1], Ktm: [4, 6, 8, 12, 16, 24, 32, 48], Kf: [0, 16, 32, 48, 64], rhoF: [0, 0.3, 0.5], rhoD: [0.5, 0.6, 0.7, 0.8, 0.9], bD: [0.5, 1, 1.5, 2, 3, 4], wQ: [0, 0.25, 0.5, 0.75, 1, 1.5], wS: [0, 0.5, 1], wInc: [0, 0.25, 0.5, 0.75, 1] };
 const cGrid = { beta: [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1], Kc: [16, 24, 32, 40, 48, 64, 80, 96, 128], wMech: [0, 0.5, 1, 1.5, 2], rhoC: [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9], newCar: [-200, -150, -100, -50, -25, 0], bC: [0, 1, 2, 3, 4], wQc: [0, 0.25, 0.5, 0.75, 1, 1.5], wSc: [0, 0.5, 1], wIncC: [0, 0.25, 0.5, 0.75, 1] };
-const dT = tune(ev, { Kd: KD, Ktm: 24, rhoD: 0.7, gamma: 1, rookie: 0, bD: 1 }, dGrid, Object.assign({ target: 'teammates' }, base));
+const dT = tune(ev, { Kd: KD, Ktm: 8, Kf: 48, rhoF: 0.3, rhoD: 0.7, gamma: 1, rookie: 0, bD: 1 }, dGrid, Object.assign({ target: 'teammates' }, base));
+// Stability rule for skill: use the slowest skill step (at least 4 x Kd) whose accuracy is within 0.001 of the best (form handles the short-term ups and downs).
+{ const best = evaluate(ev, Object.assign({}, DEFAULTS, dT.params), base).teammates.logloss;
+  // Floor of 4 x Kd: the teammate duel must clearly outweigh the rest of the grid, or car speed leaks into the driver rating.
+  for (const k of dGrid.Ktm) { if (k < 4 * KD) continue; if (k >= dT.params.Ktm) break; const s = evaluate(ev, Object.assign({}, DEFAULTS, dT.params, { Ktm: k }), base).teammates.logloss; if (s <= best + 0.001) { dT.params = Object.assign({}, dT.params, { Ktm: k }); dT.logloss = s; break; } } }
 // Stability rule: use the longest memory whose accuracy is within 0.001 of the best.
 let dParams = dT.params; const tol = 0.001; const rhoTrail = [];
 for (const rho of dGrid.rhoD) { const s = evaluate(ev, Object.assign({}, dT.params, { rhoD: rho }), base).teammates.logloss; rhoTrail.push({ rho, logloss: r4(s) }); if (rho > dParams.rhoD && s <= dT.logloss + tol) dParams = Object.assign({}, dT.params, { rhoD: rho }); }
@@ -178,7 +184,7 @@ const byYear = Object.entries(finalEval.byYear).map(([y, m]) => ({ year: +y, acc
   const z = runElo(ev.filter(e => e.year === 2023), Object.assign({}, FINAL, { rhoD: 1, bD: 0, rookie: 0 })); let sum = 0; for (const v of z.D.values()) sum += v;
   checks.push({ name: 'A teammate duel moves the same number of points up as down', pass: Math.abs(sum) < 1e-6, detail: `net change over the 2023 season: ${sum.toFixed(9)}` });
   // a driver's rating must not move in a race where their car broke down
-  let moved = 0, n = 0; for (const h of full.hist.drivers.values()) for (const p of h) if (p.cls === 'mech') { n++; if (Math.abs(p.d - p.pre) > 1e-9) moved++; }
+  let moved = 0, n = 0; for (const h of full.hist.drivers.values()) for (const p of h) if (p.cls === 'mech') { n++; if (Math.abs(p.d + p.f - p.pre) > 1e-9) moved++; } // pre = skill + form before the race
   checks.push({ name: 'A breakdown never changes the driver\'s rating', pass: moved === 0, detail: `${n} breakdowns checked` });
   // the car must cancel exactly between teammates
   const p1 = expect(100 + 300 - (50 + 300), 400), p2 = expect(100 - 50, 400);
@@ -195,6 +201,30 @@ for (const c of checks) log(c.pass ? 'PASS' : 'FAIL', c.name, '-', c.detail);
 
 // ---------- 9. data for the page ----------
 const H = full.hist; const R = x => Math.round(x * 10) / 10;
+// ---------- 9. career fit: the driver and car numbers shown on the site ----------
+// The race-by-race Elo above makes the predictions (it only knows the past). For careers, graphs and rankings we use the
+// career fit (src/fit.js), which uses every race at once, so a rating matches what the teammate results actually say.
+// Settings chosen in src/step13.js: best held-out teammate accuracy while staying unbiased in the made-up world.
+const FIT = { lamD: 0.001, Wf: 0.5, lam0: 0.00002, wQ: 1.5, wS: 0, wInc: 0.75, young: 2, youngF: 0.1 }; // young: a driver's first 2 seasons may change 10x more freely (rookies improve fast); better on held-out real races
+const CF = fit(ev, FIT);
+for (const [d, h] of H.drivers) for (const p of h) { const y = H.races[p.i].year; p.d = CF.driver(d, y); p.c = CF.car(y, p.car); }
+{ // made-up world: the career fit must find the true skills at least as well as the Elo, without car speed leaking in
+  let rF = 0, rE = 0, lk = 0; const N = 4; const corr = (a, b) => { const m = v => v.reduce((p, q) => p + q) / v.length, ma = m(a), mb = m(b); let x = 0, sa = 0, sb = 0; a.forEach((v, i) => { x += (v - ma) * (b[i] - mb); sa += (v - ma) ** 2; sb += (b[i] - mb) ** 2; }); return x / Math.sqrt(sa * sb); };
+  for (let seed = 1; seed <= N; seed++) { const W = makeWorld(seed), f = fit(W.events, FIT), e = runElo(W.events, FINAL); const ids = Object.keys(W.trueD).filter(d => W.count[d] >= 40);
+    const last = d => { for (let y = 2039; y >= 2000; y--) { const v = f.driver(d, y); if (v !== null) return v; } return 0; };
+    const fv = ids.map(last), tv = ids.map(d => W.trueD[d]), car = ids.map(d => W.avgCar[d]); rF += corr(fv, tv); rE += corr(ids.map(d => e.D.get(d)), tv);
+    const res = fv.map((v, i) => v - tv[i]), mc = car.reduce((p, q) => p + q) / car.length, mr = res.reduce((p, q) => p + q) / res.length; let a1 = 0, a2 = 0; car.forEach((v, i) => { a1 += (v - mc) * (res[i] - mr); a2 += (v - mc) ** 2; }); lk += 100 * a1 / a2; }
+  checks.push({ name: 'Made-up world: the career ratings find true driver skill at least as well as the race-by-race Elo', pass: rF >= rE, detail: `match with true skill: career ${(rF / N).toFixed(3)}, race-by-race ${(rE / N).toFixed(3)} (1 = perfect)` });
+  checks.push({ name: 'Made-up world: car speed barely leaks into the career ratings', pass: Math.abs(lk / N) < 15, detail: `${(lk / N).toFixed(1)} driver points per 100 car points. Zero is perfect.` });
+}
+{ // real data: in each season, the teammate who clearly won the head-to-head should have the higher career rating that season
+  const tally = {}; for (const e of ev) { if (e.type === 'S') continue; const E = e.entries; for (let i = 0; i < E.length; i++) for (let j = i + 1; j < E.length; j++) { const a = E[i], b = E[j]; if (a.car !== b.car || a.cls === 'mech' || b.cls === 'mech') continue;
+    const [x, y, sgn] = a.d < b.d ? [a.d, b.d, 1] : [b.d, a.d, -1]; const k = e.year + '|' + x + '|' + y; const t = tally[k] = tally[k] || { w: 0, n: 0 }; t.n++; if (sgn > 0) t.w++; } }
+  let ok = 0, n = 0; const bad = [];
+  for (const [k, t] of Object.entries(tally)) { if (t.n < 12) continue; const share = t.w / t.n; if (share > 0.35 && share < 0.65) continue; const [y, x, z] = k.split('|'); const gap = CF.driver(x, +y) - CF.driver(z, +y); n++; if ((gap > 0) === (share > 0.5)) ok++; else bad.push(`${y} ${L.driverName[x]} v ${L.driverName[z]}`); }
+  checks.push({ name: 'Real data: the teammate who clearly won a season\'s head-to-head is rated higher that season', pass: ok / n >= 0.95, detail: `${ok} of ${n} clear-cut teammate seasons agree${bad.length ? '. Exceptions: ' + bad.slice(0, 5).join('; ') : ''}` });
+}
+for (const c of checks.slice(-3)) log(c.pass ? 'PASS' : 'FAIL', c.name, '-', c.detail);
 const entCount = {}; for (const r of races) { const s = {}; for (const e of r.entries) s[e.cons + '|' + e.ent] = 1; for (const k of Object.keys(s)) { const key = r.year + '|' + k.split('|')[0]; (entCount[key] = entCount[key] || new Set()).add(k.split('|')[1]); } }
 const carLabel = (year, cons, ent) => (entCount[year + '|' + cons] && entCount[year + '|' + cons].size > 1 && L.entName[ent]) ? `${L.consName[cons]} (${L.entName[ent]})` : L.consName[cons];
 const carNames = [], carIdx = {};
@@ -243,7 +273,7 @@ const cars = Object.values(carSeasons).map(c => { const v = Object.values(c.byRa
 const gridNow = lastRace.entries.map(e => { const h = H.drivers.get(e.d); const p = h[h.length - 1]; return { id: e.d, name: L.driverName[e.d], car: carLabel(2026, e.cons, e.ent), d: R(p.d), c: R(p.c) }; });
 const out = {
   meta: { built: new Date().toISOString().slice(0, 10), source: 'F1DB v2026.23.0', races: races.length, firstYear: years[0], lastYear: years[years.length - 1], lastRace: `${lastRace.year} ${lastRace.gp} Grand Prix`, drivers: drivers.length, events: { quali: ev.filter(e => e.type === 'Q').length, sprint: ev.filter(e => e.type === 'S').length } },
-  params: FINAL, rhoTrail, races: H.races.map(r => [r.year, r.round, r.gp]), carNames, drivers, cars, gridNow,
+  params: FINAL, fitParams: FIT, fitBeta: 1, rhoTrail, races: H.races.map(r => [r.year, r.round, r.gp]), carNames, drivers, cars, gridNow,
   benchmark, modeStats, gridK: GRID.gridK,
   validation: { hold: HOLD, avgRank: avgRank.slice(0, 5).map(x => ({ year: x.y, distance: +x.d.toFixed(2) })), avgFeatures: { season: feat[HOLD], average: Object.fromEntries(fKeys.map(k => [k, fStats[k].m])) }, compare, hidden: [hidF, hidB, hidLive], predOrder, everySeason, naiveAll, naiveHold, expanding, calibration, byYear, checks, overall: { acc: pct(finalEval.all.acc), accClean: pct(finalEval.clean.acc), teammateAcc: pct(finalEval.teammates.acc), favWon: pct(finalEval.winner.favWon), top3: pct(finalEval.winner.top3), pairs: finalEval.all.n } },
 };

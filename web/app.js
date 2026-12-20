@@ -99,7 +99,7 @@ function seasonRows() {
   for (const d of DATA.drivers) {
     const g = {};
     for (const p of d.h) { const y = DATA.races[p[0]][0], k = y + '|' + p[3]; const r = g[k] = g[k] || { id: d.id, name: d.name, year: y, car: DATA.carNames[p[3]], n: 0, d: 0, c: 0, wins: 0 }; r.n++; r.d += p[1]; r.c += p[2]; if (p[4] === 1) r.wins++; }
-    for (const r of Object.values(g)) { r.d /= r.n; r.c /= r.n; r.combo = r.c + DATA.params.beta * r.d; out.push(r); }
+    for (const r of Object.values(g)) { r.d /= r.n; r.c /= r.n; r.combo = r.c + DATA.fitBeta * r.d; out.push(r); }
   }
   return (SEASON_ROWS = out);
 }
@@ -133,7 +133,7 @@ function rankings() {
     const list = cut(seasonRows().filter(x => (year ? x.year === year && x.n >= 5 : x.n >= 8)).sort((p, q) => q.combo - p.combo), year ? 40 : 50), [hi, lo] = ends(list, 'combo');
     head = `<th>#</th>${year ? '' : '<th>Season</th>'}<th>Driver</th><th>Car</th><th class="n">Pairing strength</th><th></th><th class="n">Driver Elo</th><th class="n">Car Elo</th><th class="n">Wins</th>`;
     rows = list.map((x, i) => `<tr class="click" data-d="${x.id}"><td>${i + 1}</td>${year ? '' : `<td>${x.year}</td>`}<td>${esc(x.name)}</td><td>${esc(x.car)}</td><td class="n"><b>${elo(x.combo)}</b></td>${bar(x.combo, lo, hi, '')}<td class="n">${elo(x.d)}</td><td class="n">${elo(x.c)}</td><td class="n">${x.wins}</td></tr>`).join('');
-    note = `The strongest driver and car together: the package you would least want to race against${year ? ' in ' + year : ', from any season'}. Pairing strength is the car Elo plus ${Math.round(DATA.params.beta * 100)}% of the driver's edge, the same sum the race predictor uses. A great driver in a slow car ranks low here; that is what the "Best driver" view is for.`; click = true;
+    note = `The strongest driver and car together: the package you would least want to race against${year ? ' in ' + year : ', from any season'}. Pairing strength is the car rating plus ${Math.round(DATA.fitBeta * 100)}% of the driver's edge, the same sum the race predictor uses. A great driver in a slow car ranks low here; that is what the "Best driver" view is for.`; click = true;
   }
   const seg = (list, cur, attr) => `<div class="seg">${list.map(x => `<button data-${attr}="${x[0]}" aria-pressed="${x[0] === cur}">${x[1]}</button>`).join('')}</div>`;
   const gd = DATA.drivers.filter(x => x.best3 !== null && x.n >= 30).sort((p, q) => q.best3 - p.best3), gc = DATA.cars.slice().sort((p, q) => q.avg - p.avg);
@@ -172,7 +172,7 @@ function driver() {
 function compare() {
   const A = byId[state.a] || DATA.drivers[0], B = byId[state.b] || DATA.drivers[1];
   const val = d => state.cmpMode === 'best' ? (d.best3 !== null ? d.best3 : d.peak) : d.cur;
-  const beta = DATA.params.beta, colA = css('--driver'), colB = css('--car');
+  const beta = DATA.fitBeta, colA = css('--driver'), colB = css('--car');
   // Cars to choose from: this season's grid, then the fastest cars ever.
   const now = []; for (const x of DATA.gridNow) if (!now.some(c => c.label === x.car)) now.push({ key: 'n|' + x.car, label: x.car, c: x.c });
   now.sort((p, q) => q.c - p.c);
@@ -248,8 +248,8 @@ function compare() {
 function mulberry(seed) { let s = seed >>> 0; return () => { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 // Runs the race many times. Each run adds luck: some shared by both cars of a team (the car suits the track or not),
 // some personal to the driver. The amounts are set so teammate and cross-team chances match the Elo formula.
-function simulate(entries, runs) {
-  const beta = DATA.params.beta, k = Math.LN10 / 400, R = mulberry(294), n = entries.length;
+function simulate(entries, runs, beta = DATA.fitBeta) {
+  const k = Math.LN10 / 400, R = mulberry(294), n = entries.length;
   const teamSd = Math.sqrt((1 - beta * beta) * Math.PI * Math.PI / 6);
   const teams = [...new Set(entries.map(e => e.car))], tIdx = entries.map(e => teams.indexOf(e.car));
   const base = entries.map(e => (e.c + beta * e.d) * k), res = entries.map(() => ({ win: 0, pod: 0, pts: 0, sum: 0 }));
@@ -290,7 +290,7 @@ function benchmark() {
   const R = S[state.bRace], M = R.modes[state.bMode];
   const fmtDate = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
   const gk = /rid/.test(state.bMode) ? DATA.gridK : 0;
-  const seats = R.entries.map((e, i) => ({ car: e[1], c: M.c[i] - gk * R.grid[i], d: M.d[i] })), sim = simulate(seats, 10000);
+  const seats = R.entries.map((e, i) => ({ car: e[1], c: M.c[i] - gk * R.grid[i], d: M.d[i] })), sim = simulate(seats, 10000, DATA.params.beta); // benchmark uses the race-by-race Elo
   const order = R.entries.map((e, i) => i).sort((a, b) => sim[a].avg - sim[b].avg), predRank = []; order.forEach((i, k) => predRank[i] = k + 1);
   const rows = order.map((i, k) => { const e = R.entries[i], act = e[2] ? e[2] : (e[3] || 'Did not finish'); const miss = e[2] ? e[2] - (k + 1) : null;
     return `<tr><td class="n">${k + 1}</td><td>${esc(e[0])}</td><td>${esc(e[1])}</td><td class="n">${pc(sim[i].win, sim[i].win < 0.1 ? 1 : 0)}</td><td class="n"><b>${act}</b></td><td class="n ${miss === null ? 'muted' : Math.abs(miss) <= 2 ? 'pass' : ''}">${miss === null ? '' : miss === 0 ? 'exact' : (miss > 0 ? miss + ' lower' : -miss + ' higher')}</td></tr>`; }).join('');
@@ -388,7 +388,7 @@ function how() {
     <h3>The settings, all chosen by testing on past races</h3>
     <div class="scroll"><table><tbody>${s.map(x => `<tr><td>${x[0]}</td><td class="n"><b>${x[1]}</b></td></tr>`).join('')}</tbody></table></div>
     <h3>What it cannot do</h3>
-    <p>It cannot tell apart two drivers who never had a teammate in common, directly or through a chain of teammates. It does not know who caused a collision, so a driver who crashes into others often is not punished for it. Each rating moves a lot from race to race, so single-race peaks are jumpy and the three-season view is the one to trust. In the made-up test world the driver ratings matched true skill only moderately well (${DATA.validation.compare.final.leak.skillCorr} where 1 is perfect). Ratings compare a driver with their own era, so 1950s and 2020s numbers are not strictly the same scale.</p>
+    <p>It cannot tell apart two drivers who never had a teammate in common, directly or through a chain of teammates. It does not know who caused a collision, so a driver who crashes into others often is not punished for it. There are two sets of numbers. The career ratings on the graphs and rankings look at every race at once, before and after, so each season's rating matches what that season's teammate duels actually showed (in 388 of 390 clear-cut teammate seasons, the winner is rated higher). A driver's first two seasons may change faster, because young drivers improve quickly. The predictions use a race-by-race Elo that only knows the past, with a slow skill part and a fast form part. Two great drivers in one car are still hard to split from the car, so a dominant car with an all-time great at the wheel can rate lower than you would expect: the driver gets the credit. In the made-up test world the driver ratings matched true skill only moderately well (${DATA.validation.compare.final.leak.skillCorr} where 1 is perfect). Ratings compare a driver with their own era, so 1950s and 2020s numbers are not strictly the same scale.</p>
     <p class="muted small">Data: ${esc(DATA.meta.source)}, ${DATA.meta.races} races from ${DATA.meta.firstYear} to ${DATA.meta.lastYear}, plus ${DATA.meta.events.quali} qualifying sessions and ${DATA.meta.events.sprint} sprints. The Indianapolis 500 and shared drives are left out. Built ${DATA.meta.built}.</p></section>`));
 }
 

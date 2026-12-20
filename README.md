@@ -10,6 +10,9 @@ This is a fan project made for fun. It is not connected to Formula 1, the FIA, a
 
 - Gives every driver a driver Elo and every team's car a car Elo for each season. 1500 is average.
 - Driver Elo learns mostly from teammate duels (same car, so the car cancels out), plus a small amount from the rest of the grid.
+- **Career ratings** (graphs, rankings, car list) come from `src/fit.js`: one fit over every race at once, so a season's rating matches that season's teammate results. Driver ratings may change between seasons, but each change has a cost, so careers stay smooth.
+- **Predictions** use the race-by-race Elo in `src/engine.js`, which only knows the past, with a slow skill part and a fast form part.
+- `src/audit.js` writes `audit.md`, a sense-check sheet of famous drivers next to their teammate records.
 - Car Elo is what is left over once driver skill is accounted for.
 - Puts any driver in any car and predicts who finishes ahead.
 - Tests itself: hidden seasons it never trained on, a made-up F1 world with known answers, and a list of self-checks.

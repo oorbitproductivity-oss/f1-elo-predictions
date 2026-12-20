@@ -21,3 +21,4 @@ Thumbs.db
 coverage/
 *.local
 .claude/settings.local.json
+data/results.before-form.json
